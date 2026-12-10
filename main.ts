@@ -31,6 +31,8 @@ interface Trade {
 
 interface Coin {
   created: number | null;
+  creator: string | null;
+  devBuy: number;
   buyers: Set<string>;
   tape: Trade[];
   entries: number;
@@ -52,7 +54,7 @@ let lastTime: number | null = null;
 function coinOf(mint: Pubkey): Coin {
   let c = coins.get(mint);
   if (c === undefined) {
-    c = { created: null, buyers: new Set(), tape: [], entries: 0, cooldownUntil: -1 };
+    c = { created: null, creator: null, devBuy: 0, buyers: new Set(), tape: [], entries: 0, cooldownUntil: -1 };
     coins.set(mint, c);
   }
   return c;
@@ -76,8 +78,11 @@ runBot({
         if (firstTime === null) firstTime = e.block_time;
         lastTime = e.block_time;
       }
-      if (e.event === 'CreateEvent') coinOf(e.mint).created = e.slot;
-      else if (e.event === 'TradeEvent') {
+      if (e.event === 'CreateEvent') {
+        const c = coinOf(e.mint);
+        c.created = e.slot;
+        c.creator = e.creator;
+      } else if (e.event === 'TradeEvent') {
         const c = coinOf(e.mint);
         const sol = Number(e.sol_amount) / SOL;
         c.tape.push({
@@ -87,7 +92,10 @@ runBot({
           user: e.user,
           price: Number(e.virtual_quote_reserves) / Number(e.virtual_token_reserves),
         });
-        if (e.is_buy) c.buyers.add(e.user);
+        if (e.is_buy) {
+          if (e.user === c.creator) c.devBuy += sol;
+          else c.buyers.add(e.user);
+        }
       }
     }
 
@@ -124,8 +132,7 @@ runBot({
       if (curve === undefined || curve.complete) continue;
       if (Number(curve.real_quote_reserves) / SOL < MIN_REAL_SOL) continue;
       if (c.buyers.size > MAX_OTHER_BUYERS) continue;
-      const dev = c.tape[0];
-      if (dev === undefined || dev.sol < MIN_DEV_BUY_SOL) continue;
+      if (c.devBuy < MIN_DEV_BUY_SOL) continue;
       const capSol = Number(state.maxBuyLamports(mint)) / SOL;
       const want = Math.min(STAKE, capSol, free - tx);
       if (want < PIECE) continue;
